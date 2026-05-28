@@ -9,3 +9,10 @@ wheels/
 # Virtual environments
 .venv
 .env
+
+# Output
+output/
+company_jobs_*/
+
+# VSCode
+.vscode/
