@@ -7,12 +7,17 @@ from pathlib import Path
 import traceback
 import os
 
+# Safe cache import (prevents crash if module missing)
+try:
+    from services.cache_store import REPEATABILITY_CACHE
+except:
+    REPEATABILITY_CACHE = {}
+
+from utils.cost_tracker import add_cost
+
 # ── Load .env ────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent
-
 load_dotenv(BASE_DIR / ".env")
-
-print("TOKEN INSIDE REPEATABILITY:", os.getenv("APIFY_KEY"))
 
 def calculate_repeatability(extracted):
 
@@ -29,36 +34,44 @@ def calculate_repeatability(extracted):
     for row in extracted:
 
         company = row.get("companyName")
-
         title = row.get("jobTitle") or ""
 
         if not company:
             continue
 
-        if company not in company_to_titles:
-            company_to_titles[company] = []
+        company_to_titles.setdefault(company, [])
 
         if title and title not in company_to_titles[company]:
             company_to_titles[company].append(title)
 
-    company_names = list(company_to_titles.keys())
+    company_names = sorted(company_to_titles.keys())
+
+    # HARD LIMIT (cost control)
+    MAX_COMPANIES_PER_RUN = 5
+    company_names = company_names[:MAX_COMPANIES_PER_RUN]
 
     print(f"\nChecking repeatability for {len(company_names)} companies")
 
     company_job_titles = {}
 
-    # ── Run repeatability actor ──────────────────────────────
+    # ── API LOOP ──────────────────────────────────────────────
     for company in company_names:
+
+        # CACHE HIT (skip API completely)
+        if company in REPEATABILITY_CACHE:
+            company_job_titles[company] = REPEATABILITY_CACHE[company]
+            continue
+
+        job_titles = company_to_titles.get(company, [])
+
+        # SKIP low value companies BEFORE API (cost saver)
+        if len(job_titles) < 2:
+            company_job_titles[company] = []
+            continue
 
         try:
 
-            job_titles = company_to_titles.get(company, [])
-
-            if not job_titles:
-                company_job_titles[company] = []
-                continue
-
-            job_title = job_titles[0]
+            job_title = " | ".join(job_titles[:3])[:60]
 
             print(f"\nChecking: {company}")
             print(f"Using title: {job_title}")
@@ -71,42 +84,39 @@ def calculate_repeatability(extracted):
                 "start_jobs": 0,
             }
 
-            run = client.actor(
-                "JkfTWxtpgfvcRQn3p"
-            ).call(run_input=repeat_input)
+            run = client.actor("JkfTWxtpgfvcRQn3p").call(
+                run_input=repeat_input
+            )
+
+            # COST LOG ONLY AFTER SUCCESS
+            add_cost("repeatability_call", 0.002)
 
             items = list(
-                client.dataset(
-                    run.default_dataset_id
-                ).iterate_items()
+                client.dataset(run.default_dataset_id).iterate_items()
             )
 
             print(f"Found {len(items)} related jobs")
 
             titles = [
-                item.get("job_title") or
-                item.get("jobTitle") or ""
+                item.get("job_title") or item.get("jobTitle") or ""
                 for item in items
             ]
 
             company_job_titles[company] = titles
+            REPEATABILITY_CACHE[company] = titles
 
         except Exception as e:
 
             print(f"\nERROR FOR COMPANY: {company}")
-
             traceback.print_exc()
 
             company_job_titles[company] = []
 
-    # ── Calculate repeatability score ────────────────────────
+    # ── SCORE CALCULATION ─────────────────────────────────────
     for row in extracted:
 
         company = row.get("companyName")
-
-        normalized_title = normalize(
-            row.get("jobTitle") or ""
-        )
+        normalized_title = normalize(row.get("jobTitle") or "")
 
         keywords = [
             w for w in normalized_title.split()
@@ -117,19 +127,12 @@ def calculate_repeatability(extracted):
 
         count = sum(
             1 for t in titles_list
-            if any(
-                kw in normalize(t)
-                for kw in keywords
-            )
+            if any(kw in normalize(t) for kw in keywords)
         )
 
         row["Repeatability"] = count
 
-        print(
-            f"{company} | "
-            f"{row.get('jobTitle')} | "
-            f"Score: {count}"
-        )
+        print(f"{company} | {row.get('jobTitle')} | Score: {count}")
 
     print("\nRepeatability complete")
 

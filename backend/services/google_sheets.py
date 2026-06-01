@@ -6,7 +6,23 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive",
 ]
 
-def get_sheet(sheet_name):
+RAW_TAB = "Raw Leads"
+
+VALIDATED_TAB = "Validated Leads"
+
+HOLD_TAB = "Hold Leads"
+
+REJECTED_TAB = "Rejected Leads"
+
+RULINGS_TAB = "Rulings Log"
+
+KPI_TAB = "Weekly KPIs"
+
+def get_sheet(
+    spreadsheet_name,
+    worksheet_name
+):
+
     creds = Credentials.from_service_account_file(
         "credentials.json",
         scopes=SCOPES
@@ -14,12 +30,25 @@ def get_sheet(sheet_name):
 
     gc = gspread.authorize(creds)
 
-    spreadsheet = gc.open(sheet_name)
+    spreadsheet = gc.open(
+        spreadsheet_name
+    )
 
-    return spreadsheet.sheet1
+    return spreadsheet.worksheet(
+        worksheet_name
+    )
 
-def append_jobs(sheet_name, headers, rows):
-    ws = get_sheet(sheet_name)
+def append_jobs(
+    spreadsheet_name,
+    worksheet_name,
+    headers,
+    rows
+):
+
+    ws = get_sheet(
+        spreadsheet_name,
+        worksheet_name
+    )
 
     existing = ws.get_all_values()
 
